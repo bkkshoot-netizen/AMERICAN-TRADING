@@ -2,7 +2,7 @@ name: Scan Stocks to Google Sheet via Apps Script
 
 on:
   schedule:
-    - cron: "30 5 * * 1-5"
+    - cron: "00 13 * * 1-5"
   workflow_dispatch: {}
 
 jobs:
