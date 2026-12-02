@@ -23,11 +23,10 @@ ATR_LEN = 14
 SL_ATR_MULT = 2.5
 TP_ATR_MULT = 8.0
 
-# ชื่อชีตใน Google Sheets (แก้เปลี่ยนได้ตามต้องการ)
+# ชีต 'old' = ผลสแกนทั้งหมดของรอบล่าสุด | ชีต 'new' = รายการใหม่ที่ไม่มีใน 'old' รอบก่อน
 OLD_SHEET_NAME = os.environ.get("OLD_SHEET_NAME", "Old America")
 NEW_SHEET_NAME = os.environ.get("NEW_SHEET_NAME", "New America")
 
-# Web App URL จาก Google Apps Script (ตั้งใน GitHub Secrets หรือแก้ตรงนี้)
 APPS_SCRIPT_WEB_APP_URL = os.environ.get(
     "APPS_SCRIPT_WEB_APP_URL",
     "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
@@ -232,7 +231,7 @@ def main():
     ).reset_index(drop=True)
 
     print("\n" + "=" * 115)
-    print(f"ผลสแกนรอบปัจจุบัน (พบ {len(current_df)} หุ้น)")
+    print(f"ผลสแกนทั้งหมดของรอบปัจจุบัน (พบ {len(current_df)} หุ้น)")
     print("=" * 115)
     print(current_df.to_string(index=False))
 
@@ -242,7 +241,7 @@ def main():
       OLD_SHEET_NAME,
       NEW_SHEET_NAME,
   )
-  print("\nส่งผลลัพธ์ไปที่ Google Apps Script เรียบร้อยแล้ว:", result)
+  print("\nอัปเดตชีตผ่าน Apps Script เรียบร้อยแล้ว:", result)
 
 
 if __name__ == "__main__":
