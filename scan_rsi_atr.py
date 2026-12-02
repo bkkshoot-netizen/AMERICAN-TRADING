@@ -2,10 +2,9 @@ import json
 import os
 import time
 import warnings
-import gspread
-from google.oauth2.service_account import Credentials
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 
 warnings.filterwarnings("ignore")
@@ -24,48 +23,27 @@ ATR_LEN = 14
 SL_ATR_MULT = 2.5
 TP_ATR_MULT = 8.0
 
-# ตั้งค่า Google Sheets (ใช้ SPREADSHEET_ID จะแม่นยำที่สุด)
-SPREADSHEET_ID = "YOUR_GOOGLE_SHEET_ID_HERE"
-SERVICE_ACCOUNT_FILE = "service_account.json"
+# ชื่อชีตใน Google Sheets (แก้เปลี่ยนได้ตามต้องการ)
+OLD_SHEET_NAME = os.environ.get("OLD_SHEET_NAME", "Old America")
+NEW_SHEET_NAME = os.environ.get("NEW_SHEET_NAME", "New America")
 
-KEY_COLS = ["Symbol", "Signal_Date", "Status"]
+# Web App URL จาก Google Apps Script (ตั้งใน GitHub Secrets หรือแก้ตรงนี้)
+APPS_SCRIPT_WEB_APP_URL = os.environ.get(
+    "APPS_SCRIPT_WEB_APP_URL",
+    "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
+)
+
+HEADERS_ORDER = [
+    "Symbol", "Status", "Signal_Date", "Bars_Held",
+    "Last_Close", "Entry", "SL", "TP",
+    "SL_%", "TP_%", "RR", "Now_Ret_%", "RSI14",
+]
 
 TARGET_TICKERS = [
     "ABNB", "CBOE", "CEG", "DUK", "EIX", "ES", "EXC", "EXPD", "EXPE", "FE",
     "FOXA", "GEHC", "HLT", "KMI", "LYV", "NCLH", "NSC", "O", "PH", "PSA",
     "SNPS", "SO", "SYY", "TJX", "TRGP", "VRSN", "WAB", "WM",
 ]
-
-
-def get_gsheet_client() -> gspread.Client:
-  scopes = [
-      "https://www.googleapis.com/auth/spreadsheets",
-      "https://www.googleapis.com/auth/drive",
-  ]
-  # รองรับทั้งการอ่านจาก Environment Variable (สำหรับ GitHub Actions) และไฟล์ในเครื่อง
-  creds_json = os.environ.get("GCP_SERVICE_ACCOUNT_JSON")
-  if creds_json:
-    info = json.loads(creds_json)
-    creds = Credentials.from_service_account_info(info, scopes=scopes)
-  else:
-    creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=scopes)
-  return gspread.authorize(creds)
-
-
-def get_or_create_worksheet(sh: gspread.Spreadsheet, title: str, rows: int = 100, cols: int = 20) -> gspread.Worksheet:
-  try:
-    return sh.worksheet(title)
-  except gspread.WorksheetNotFound:
-    return sh.add_worksheet(title=title, rows=rows, cols=cols)
-
-
-def df_to_worksheet(ws: gspread.Worksheet, df: pd.DataFrame) -> None:
-  ws.clear()
-  if df.empty:
-    return
-  clean_df = df.fillna("")
-  values = [clean_df.columns.tolist()] + clean_df.astype(str).values.tolist()
-  ws.update(values, value_input_option="USER_ENTERED")
 
 
 def get_target_symbols() -> list[str]:
@@ -189,48 +167,27 @@ def scan_stock(sym: str, df: pd.DataFrame) -> dict | None:
   }
 
 
-def make_key_series(df: pd.DataFrame) -> pd.Series:
-  if df.empty:
-    return pd.Series(dtype=str)
-  return (
-      df["Symbol"].astype(str).str.strip()
-      + "|"
-      + df["Signal_Date"].astype(str).str.strip()
-      + "|"
-      + df["Status"].astype(str).str.strip()
-  )
+def send_to_apps_script(
+    web_app_url: str,
+    df: pd.DataFrame,
+    old_sheet: str,
+    new_sheet: str,
+) -> dict:
+  if not web_app_url or "YOUR_DEPLOYMENT_ID" in web_app_url:
+    raise ValueError("กรุณาตั้งค่า APPS_SCRIPT_WEB_APP_URL ก่อนส่งข้อมูล")
 
-
-def update_old_and_new_gsheets(current_df: pd.DataFrame, spreadsheet_id: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-  gc = get_gsheet_client()
-  sh = gc.open_by_key(spreadsheet_id)
-
-  ws_old = get_or_create_worksheet(sh, "Old")
-  ws_new = get_or_create_worksheet(sh, "New")
-
-  prev_saved_df = pd.DataFrame()
+  payload = {
+      "old_sheet": old_sheet,
+      "new_sheet": new_sheet,
+      "headers": HEADERS_ORDER,
+      "rows": df[HEADERS_ORDER].to_dict(orient="records") if not df.empty else [],
+  }
+  resp = requests.post(web_app_url, json=payload, timeout=60, allow_redirects=True)
+  resp.raise_for_status()
   try:
-    records = ws_old.get_all_records()
-    if records:
-      prev_saved_df = pd.DataFrame(records)
-  except Exception as e:
-    print(f"คำเตือน: อ่านชีต Old เดิมไม่ได้ ({e}) จะถือว่ายังไม่มีข้อมูลเก่า")
-
-  if current_df.empty:
-    new_df = pd.DataFrame(columns=prev_saved_df.columns if not prev_saved_df.empty else None)
-  elif prev_saved_df.empty or not set(KEY_COLS).issubset(prev_saved_df.columns):
-    new_df = current_df.copy()
-  else:
-    old_keys = set(make_key_series(prev_saved_df))
-    curr_keys = make_key_series(current_df)
-    new_df = current_df[~curr_keys.isin(old_keys)].copy()
-
-  old_df = current_df.copy()
-
-  df_to_worksheet(ws_old, old_df)
-  df_to_worksheet(ws_new, new_df)
-
-  return old_df, new_df
+    return resp.json()
+  except json.JSONDecodeError:
+    return {"raw_response": resp.text}
 
 
 def main():
@@ -267,7 +224,7 @@ def main():
     time.sleep(0.35)
 
   if not hits:
-    current_df = pd.DataFrame()
+    current_df = pd.DataFrame(columns=HEADERS_ORDER)
     print("\nไม่พบหุ้นที่เข้าเกณฑ์ในรอบนี้")
   else:
     current_df = pd.DataFrame(hits).sort_values(
@@ -279,14 +236,13 @@ def main():
     print("=" * 115)
     print(current_df.to_string(index=False))
 
-  old_df, new_df = update_old_and_new_gsheets(current_df, SPREADSHEET_ID)
-
-  print("\nอัปเดต Google Sheets เรียบร้อยแล้ว:")
-  print(f"  - แท็บ 'Old' : แทนที่ด้วยผลสแกนรอบปัจจุบันทั้งหมด ({len(old_df)} แถว)")
-  print(f"  - แท็บ 'New' : รายการใหม่ที่ยังไม่เคยมีในชุดก่อนหน้า ({len(new_df)} แถว)")
-  if not new_df.empty:
-    print("\nรายการในแท็บ 'New':")
-    print(new_df.to_string(index=False))
+  result = send_to_apps_script(
+      APPS_SCRIPT_WEB_APP_URL,
+      current_df,
+      OLD_SHEET_NAME,
+      NEW_SHEET_NAME,
+  )
+  print("\nส่งผลลัพธ์ไปที่ Google Apps Script เรียบร้อยแล้ว:", result)
 
 
 if __name__ == "__main__":
