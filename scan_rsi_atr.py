@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import time
 import warnings
 import numpy as np
@@ -8,6 +9,12 @@ import requests
 import yfinance as yf
 
 warnings.filterwarnings("ignore")
+
+# แยกโฟลเดอร์ cache ของ yfinance เพื่อลดโอกาสเกิด 'database is locked'
+YF_CACHE_DIR = os.path.join(tempfile.gettempdir(), "yfinance_cache")
+os.makedirs(YF_CACHE_DIR, exist_ok=True)
+if hasattr(yf, "set_tz_cache_location"):
+  yf.set_tz_cache_location(YF_CACHE_DIR)
 
 # ==========================================
 # 1. ตั้งค่าการสแกนหุ้นตามรายการที่กำหนด (TF Day)
@@ -208,7 +215,7 @@ def main():
           group_by="ticker",
           auto_adjust=True,
           progress=False,
-          threads=True,
+          threads=False,
       )
     except Exception as e:
       print(f"  -> Error: {e}")
